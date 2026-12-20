@@ -134,6 +134,35 @@ async def test_get_apis_from_database(test_app):
 
 
 @pytest.mark.asyncio
+async def test_holdings_api_returns_latest_cycle_only(test_app):
+    async with test_app.state.session_factory() as session:
+        repo = Repository(session)
+        for symbol, quantity in (("RELIANCE", 10), ("INFY", 5)):
+            await repo.save_holdings_snapshot(
+                symbol=symbol,
+                quantity=quantity,
+                avg_price=2000.0,
+                current_price=2200.0,
+                cycle_id="cycle_1",
+            )
+        await repo.save_holdings_snapshot(
+            symbol="RELIANCE",
+            quantity=12,
+            avg_price=2000.0,
+            current_price=2200.0,
+            cycle_id="cycle_2",
+        )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app), base_url="http://test"
+    ) as client:
+        res = await client.get("/api/holdings")
+        assert res.status_code == 200
+        holdings = res.json()["holdings"]
+        assert [(h["symbol"], h["quantity"]) for h in holdings] == [("RELIANCE", 12)]
+
+
+@pytest.mark.asyncio
 async def test_sensitive_endpoints_require_api_key(test_app):
     async with AsyncClient(
         transport=ASGITransport(app=test_app), base_url="http://test"

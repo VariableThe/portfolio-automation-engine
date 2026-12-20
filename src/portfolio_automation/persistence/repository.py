@@ -64,6 +64,15 @@ class Repository:
     async def get_latest_holdings(
         self, cycle_id: str | None = None
     ) -> Sequence[HoldingSnapshot]:
+        if cycle_id is None:
+            # Without an explicit cycle, return the snapshot set of the most
+            # recently saved cycle instead of every snapshot ever stored.
+            newest = await self._session.execute(
+                select(HoldingSnapshot.cycle_id)
+                .order_by(HoldingSnapshot.id.desc())
+                .limit(1)
+            )
+            cycle_id = newest.scalar_one_or_none()
         stmt = select(HoldingSnapshot)
         if cycle_id:
             stmt = stmt.where(HoldingSnapshot.cycle_id == cycle_id)
