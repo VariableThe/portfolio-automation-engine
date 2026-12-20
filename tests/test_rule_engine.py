@@ -432,6 +432,60 @@ def test_engine_evaluate_buy_condition() -> None:
     assert result.met is True
 
 
+@pytest.mark.parametrize(
+    ("condition", "prices", "met", "reason_part"),
+    [
+        (
+            ConditionConfig(type="rsi", lower=30),
+            [100.0 - i * 3 for i in range(30)],
+            True,
+            "RSI(14)",
+        ),
+        (
+            ConditionConfig(type="macd"),
+            [100.0] * 15 + [100.0 + i * 0.3 for i in range(35)],
+            True,
+            "bullish",
+        ),
+        (
+            ConditionConfig(type="ma_crossover"),
+            [100.0] * 40,
+            False,
+            "MA10",
+        ),
+        (
+            ConditionConfig(type="allocation_percentage"),
+            [100.0],
+            True,
+            "max 20.0%",
+        ),
+    ],
+)
+def test_engine_applies_defaults_for_omitted_condition_fields(
+    condition: ConditionConfig, prices: list[float], met: bool, reason_part: str
+) -> None:
+    entry = BuyQueueEntry(symbol="HAL", condition=condition)
+    engine = RuleEngine(RulesConfig(buy_queue=[entry]))
+    ctx = _ctx(symbol="HAL", price=100.0, pv=1_000_000.0, candles=_candles(prices))
+    result = engine.evaluate_buy_condition(entry, ctx)
+    assert result.met is met
+    assert reason_part in result.reason
+
+
+def test_engine_sell_rule_applies_defaults_for_omitted_condition_fields() -> None:
+    config = RulesConfig(
+        sell_rules=[
+            SellRule(symbol="INFY", condition=ConditionConfig(type="rsi", upper=70))
+        ]
+    )
+    engine = RuleEngine(config)
+    ctx = _ctx(symbol="INFY", candles=_candles([100.0 + i * 3 for i in range(30)]))
+    results = engine.evaluate_sell_rules(ctx)
+    assert len(results) == 1
+    assert results[0].met is True
+    assert "overbought" in results[0].reason
+
+
 # ── Rule Loader ──────────────────────────────────────────────────────────────
 
 

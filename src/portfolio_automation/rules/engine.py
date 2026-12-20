@@ -17,14 +17,18 @@ class RuleEngine:
         for rule in self._rules.sell_rules:
             if rule.symbol != context.symbol:
                 continue
-            result = self._evaluate_single(rule.condition.model_dump(), context)
+            result = self._evaluate_single(
+                rule.condition.model_dump(exclude_none=True), context
+            )
             results.append(result)
         return results
 
     def evaluate_buy_condition(
         self, entry: BuyQueueModel, context: RuleContext
     ) -> DecisionResult:
-        return self._evaluate_single(entry.condition.model_dump(), context)
+        return self._evaluate_single(
+            entry.condition.model_dump(exclude_none=True), context
+        )
 
     def evaluate_raw(
         self, condition: dict[str, Any], context: RuleContext
