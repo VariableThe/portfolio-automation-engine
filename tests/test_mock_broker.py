@@ -192,7 +192,7 @@ async def test_zerodha_get_order_status_maps_correctly() -> None:
     assert order.id == "order_123"
     assert order.symbol == "INFY"
     assert order.side == "BUY"
-    assert order.status == "COMPLETE"
+    assert order.status == "COMPLETED"
     assert order.filled_quantity == 10
     assert order.filled_price == 1550.0
     assert order.price == 0

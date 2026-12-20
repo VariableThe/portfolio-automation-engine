@@ -13,8 +13,12 @@ from portfolio_automation.core.exceptions import (
     BrokerOrderRejectedError,
     BrokerSymbolNotFoundError,
 )
+from portfolio_automation.core.types import OrderStatus
 
 _KITE_EXCHANGE = "NSE"
+
+# Kite reports a fully filled order as "COMPLETE"; the engine expects COMPLETED.
+_KITE_STATUS_MAP = {"COMPLETE": OrderStatus.COMPLETED.value}
 
 
 class ZerodhaBroker:
@@ -87,6 +91,7 @@ class ZerodhaBroker:
                     return None
             return None
 
+        status = str(raw.get("status", "")).upper()
         return Order(
             id=str(raw.get("order_id", "")),
             symbol=str(raw.get("tradingsymbol", "")),
@@ -94,7 +99,7 @@ class ZerodhaBroker:
             order_type=str(raw.get("order_type", "")),
             quantity=int(raw.get("quantity", 0)),
             price=float(raw["price"]) if raw.get("price") is not None else None,
-            status=str(raw.get("status", "")).upper(),
+            status=_KITE_STATUS_MAP.get(status, status),
             filled_quantity=int(raw.get("filled_quantity", 0)),
             filled_price=(
                 float(raw["average_price"])
