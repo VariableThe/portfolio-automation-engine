@@ -177,6 +177,10 @@ notifications:
 
 ### Strategy Rules Syntax (`config/rules.yaml`)
 Strategies are configured in structured YAML defining a prioritized `buy_queue` and parallel `sell_rules`.
+Write condition parameters directly under `condition` or inside its `params`
+mapping. Unknown fields and conflicting values are rejected instead of falling
+back to a different rule. A single RSI bound is one-sided; with neither bound,
+the default 30/70 band applies.
 
 #### Supported Rule Condition Types:
 - `price_above` / `price_below`: Exact threshold price checks.
@@ -185,7 +189,7 @@ Strategies are configured in structured YAML defining a prioritized `buy_queue` 
 - `ma_crossover`: Moving average comparison (`fast_period`, `slow_period`, `value: above/below`).
 - `macd`: MACD trend direction (`fast_period`, `slow_period`, `signal_period`, `trend: bullish/bearish`).
 - `allocation_percentage`: Enforces portfolio weighting bounds.
-- `time_based`: Evaluates active trading hours (`start_time`, `end_time`).
+- `time_based`: Evaluates a time window (quoted `start_time` and `end_time`, or `value: "HH:MM-HH:MM"`).
 
 ---
 
