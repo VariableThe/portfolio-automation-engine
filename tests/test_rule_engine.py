@@ -489,6 +489,95 @@ def test_engine_sell_rule_applies_defaults_for_omitted_condition_fields() -> Non
 # ── Rule Loader ──────────────────────────────────────────────────────────────
 
 
+def test_nested_rsi_bounds_are_one_sided() -> None:
+    rules = load_rules_from_string("""
+buy_queue:
+  - symbol: TEST
+    condition:
+      type: rsi
+      params: {period: 5, lower: 32}
+sell_rules:
+  - symbol: TEST
+    condition:
+      type: rsi
+      upper: 68
+      params: {period: 5}
+""")
+    engine = RuleEngine(rules)
+    rise = _ctx(candles=_candles([50.0 + i for i in range(12)]))
+    fall = _ctx(candles=_candles([50.0 - i for i in range(12)]))
+    buy = rules.buy_queue[0]
+
+    assert engine.evaluate_buy_condition(buy, rise).met is False
+    oversold = engine.evaluate_buy_condition(buy, fall)
+    assert oversold.met is True
+    assert "RSI(5)" in oversold.reason
+    assert "32.0" in oversold.reason
+    assert engine.evaluate_sell_rules(fall)[0].met is False
+    overbought = engine.evaluate_sell_rules(rise)[0]
+    assert overbought.met is True
+    assert "68.0" in overbought.reason
+
+
+def test_nested_macd_bearish_does_not_default_to_bullish() -> None:
+    rules = load_rules_from_string("""
+sell_rules:
+  - symbol: TEST
+    condition:
+      type: macd
+      params: {fast_period: 12, slow_period: 26, signal_period: 9, trend: bearish}
+""")
+    engine = RuleEngine(rules)
+    rise = _ctx(candles=_candles([100.0] * 15 + [100.0 + i * 0.3 for i in range(35)]))
+    fall = _ctx(candles=_candles([115.0] * 15 + [115.0 - i * 0.3 for i in range(35)]))
+    assert engine.evaluate_sell_rules(rise)[0].met is False
+    assert engine.evaluate_sell_rules(fall)[0].met is True
+
+
+@pytest.mark.parametrize(
+    ("condition", "price", "met"),
+    [
+        ("type: price_below, params: {threshold: 90}", 80.0, True),
+        ("type: price_above, params: {threshold: 90}", 80.0, False),
+        ("type: percent_profit, params: {percentage: 10}", 100.0, True),
+        ("type: percent_loss, params: {percentage: 10}", 85.0, False),
+        (
+            "type: time_based, params: {start_time: '09:15', end_time: '10:15'}",
+            100.0,
+            False,
+        ),
+    ],
+)
+def test_documented_nested_aliases(condition: str, price: float, met: bool) -> None:
+    rules = load_rules_from_string(
+        f"buy_queue: [{{symbol: TEST, condition: {{{condition}}}}}]"
+    )
+    context = _ctx(price=price, now=datetime(2026, 1, 1, 11, 0, tzinfo=UTC))
+    entry = rules.buy_queue[0]
+    assert RuleEngine(rules).evaluate_buy_condition(entry, context).met is met
+
+
+@pytest.mark.parametrize(
+    ("condition", "message"),
+    [
+        ("type: rsi, lower: 20, params: {lower: 40}", "Conflicting"),
+        ("type: rsi, params: {loewr: 40}", "Extra inputs"),
+        ("type: rsi, params: {type: market}", "top-level"),
+        ("type: macd, params: {trend: sideways}", "trend"),
+        ("type: price_above", "finite numeric"),
+        ("type: percent_loss, value: nan", "finite numeric"),
+        ("type: time_based, params: {start_time: '09:15'}", "both"),
+    ],
+)
+def test_invalid_nested_or_missing_parameters_are_rejected(
+    condition: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_rules_from_string(
+            f"buy_queue: [{{symbol: TEST, condition: {{{condition}}}}}]"
+        )
+
+
 def test_loader_valid_yaml() -> None:
     yaml_str = """
 sell_rules:

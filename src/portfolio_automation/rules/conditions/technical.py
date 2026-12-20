@@ -134,8 +134,12 @@ def evaluate_rsi(condition: dict[str, Any], context: RuleContext) -> DecisionRes
 
     prices = _extract_prices(candles)
     period = int(condition.get("period", 14))
-    upper = float(condition.get("upper", 70))
-    lower = float(condition.get("lower", 30))
+    lower = condition.get("lower")
+    upper = condition.get("upper")
+    if lower is None and upper is None:
+        lower, upper = 30.0, 70.0
+    lower = float(lower) if lower is not None else None
+    upper = float(upper) if upper is not None else None
     value = condition.get("value")
 
     rsi_val = _rsi_from_prices(prices, period)
@@ -152,19 +156,25 @@ def evaluate_rsi(condition: dict[str, Any], context: RuleContext) -> DecisionRes
             reason=f"{context.symbol} RSI({period})={rsi_val:.1f} ≤ {val}",
         )
 
-    if rsi_val >= upper:
+    if upper is not None and rsi_val >= upper:
         return DecisionResult(
             met=True,
             reason=f"{context.symbol} RSI({period})={rsi_val:.1f} ≥ overbought {upper}",
         )
-    if rsi_val <= lower:
+    if lower is not None and rsi_val <= lower:
         return DecisionResult(
             met=True,
             reason=f"{context.symbol} RSI({period})={rsi_val:.1f} ≤ oversold {lower}",
         )
+    if upper is None:
+        range_description = f"above oversold {lower}"
+    elif lower is None:
+        range_description = f"below overbought {upper}"
+    else:
+        range_description = f"in neutral range ({lower}-{upper})"
     return DecisionResult(
         met=False,
-        reason=f"{context.symbol} RSI({period})={rsi_val:.1f} in neutral range ({lower}-{upper})",
+        reason=f"{context.symbol} RSI({period})={rsi_val:.1f} {range_description}",
     )
 
 
