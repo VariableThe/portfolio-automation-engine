@@ -228,6 +228,11 @@ The dashboard exposes settings, safety, and rules routes for its own process.
 Because the CLI does not construct an `ExecutionEngine` or share the dashboard
 state, these routes do not control a running automation loop.
 
+`/api/holdings` shows the last committed complete snapshot, including an
+empty portfolio. In an older database without completed-cycle markers it
+falls back to the last tagged cycle, or the newest legacy row per symbol if
+no cycle IDs were recorded.
+
 ---
 
 ## Development Guide

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from portfolio_automation.core.types import OrderStatus
@@ -14,6 +14,7 @@ from portfolio_automation.persistence.models import (
     CashBalanceRecord,
     ConfigEntry,
     HoldingSnapshot,
+    HoldingsSnapshotCycle,
     LogEntry,
     Order,
     OrderFill,
@@ -61,21 +62,59 @@ class Repository:
         await self._session.commit()
         return record
 
+    async def save_cycle_snapshot(
+        self,
+        cycle_id: str,
+        holdings: Sequence[HoldingSnapshot],
+        balance: CashBalanceRecord | None = None,
+    ) -> None:
+        """Publish the complete holdings set and available cash in one commit."""
+        if not cycle_id:
+            raise ValueError("Snapshot cycle needs a nonempty cycle ID")
+        try:
+            for holding in holdings:
+                holding.cycle_id = cycle_id
+            self._session.add_all(holdings)
+            if balance is not None:
+                self._session.add(balance)
+            self._session.add(HoldingsSnapshotCycle(cycle_id=cycle_id))
+            await self._session.commit()
+        except BaseException:
+            # No partial snapshot may be committed by a later session operation.
+            await self._session.rollback()
+            raise
+
     async def get_latest_holdings(
         self, cycle_id: str | None = None
     ) -> Sequence[HoldingSnapshot]:
         if cycle_id is None:
-            # Without an explicit cycle, return the snapshot set of the most
-            # recently saved cycle instead of every snapshot ever stored.
-            newest = await self._session.execute(
-                select(HoldingSnapshot.cycle_id)
-                .order_by(HoldingSnapshot.id.desc())
+            cycle_id = await self._session.scalar(
+                select(HoldingsSnapshotCycle.cycle_id)
+                .order_by(HoldingsSnapshotCycle.id.desc())
                 .limit(1)
             )
-            cycle_id = newest.scalar_one_or_none()
+            if cycle_id is None:
+                # This database only has legacy snapshots. Prefer its last tagged group.
+                cycle_id = await self._session.scalar(
+                    select(HoldingSnapshot.cycle_id)
+                    .where(HoldingSnapshot.cycle_id.is_not(None))
+                    .order_by(HoldingSnapshot.id.desc())
+                    .limit(1)
+                )
+
         stmt = select(HoldingSnapshot)
-        if cycle_id:
+        if cycle_id is not None:
             stmt = stmt.where(HoldingSnapshot.cycle_id == cycle_id)
+        else:
+            # Without a cycle ID, legacy rows can't identify a complete set.
+            # Present at most each symbol's latest row rather than its entire history.
+            newest_unscoped = (
+                select(func.max(HoldingSnapshot.id))
+                .where(HoldingSnapshot.cycle_id.is_(None))
+                .group_by(HoldingSnapshot.symbol)
+                .correlate(None)
+            )
+            stmt = stmt.where(HoldingSnapshot.id.in_(newest_unscoped))
         stmt = stmt.order_by(HoldingSnapshot.timestamp.desc())
         result = await self._session.execute(stmt)
         return result.scalars().all()
