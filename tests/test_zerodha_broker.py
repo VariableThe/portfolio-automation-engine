@@ -6,6 +6,7 @@ from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from portfolio_automation.broker.zerodha import ZerodhaBroker
 from portfolio_automation.core.config import BrokerConfig
@@ -15,6 +16,9 @@ from portfolio_automation.core.exceptions import (
     BrokerOrderRejectedError,
     BrokerSymbolNotFoundError,
 )
+from portfolio_automation.execution.order_watcher import OrderWatcher
+from portfolio_automation.persistence.models import Base
+from portfolio_automation.persistence.repository import Repository
 
 
 @pytest.fixture
@@ -210,7 +214,7 @@ async def test_get_orders(broker_config, mock_kite_module):
     orders = await broker.get_orders()
     assert len(orders) == 1
     assert orders[0].id == "ord-123"
-    assert orders[0].status == "COMPLETE"
+    assert orders[0].status == "COMPLETED"
     assert orders[0].placed_at is not None
 
 
@@ -270,6 +274,48 @@ async def test_place_orders_and_status(broker_config, mock_kite_module):
     sell_ord = await broker.place_sell_order("HAL", 20, "MARKET")
     assert sell_ord.id == "ord-sell-1"
     assert sell_ord.side == "SELL"
+    assert sell_ord.status == "COMPLETED"
+
+
+@pytest.mark.asyncio
+async def test_completed_kite_order_is_terminal_for_order_watcher(
+    broker_config, mock_kite_module
+):
+    broker = ZerodhaBroker(broker_config)
+    mock_kite = MagicMock()
+    broker._kite = mock_kite
+    mock_kite.order_history.return_value = [
+        {
+            "order_id": "ord-buy-2",
+            "tradingsymbol": "INFY",
+            "transaction_type": "BUY",
+            "order_type": "MARKET",
+            "quantity": 10,
+            "price": 0.0,
+            "status": "COMPLETE",
+            "filled_quantity": 10,
+            "average_price": 1500.0,
+        }
+    ]
+
+    db = create_async_engine("sqlite+aiosqlite://")
+    async with db.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(db, expire_on_commit=False)() as session:
+        repo = Repository(session)
+        watcher = OrderWatcher(broker=broker, repository=repo, poll_interval=0.01)
+        await watcher.watch("ord-buy-2")
+        await watcher.start()
+        try:
+            order = await watcher.wait_for_terminal("ord-buy-2", timeout=1.0)
+        finally:
+            await watcher.stop()
+
+        assert order.status == "COMPLETED"
+        stored = await repo.get_order("ord-buy-2")
+        assert stored is not None
+        assert stored.status == "COMPLETED"
+    await db.dispose()
 
 
 @pytest.mark.asyncio
