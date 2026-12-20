@@ -60,12 +60,20 @@ async def test_create_holdings_snapshot(repo: Repository) -> None:
 
 @pytest.mark.asyncio
 async def test_get_latest_holdings(repo: Repository) -> None:
-    await repo.save_holdings_snapshot(symbol="TCS", quantity=5, avg_price=3500.0)
     await repo.save_holdings_snapshot(
-        symbol="TCS", quantity=5, avg_price=3500.0, cycle_id="c2"
+        symbol="TCS", quantity=5, avg_price=3500.0, cycle_id="c1"
+    )
+    await repo.save_holdings_snapshot(
+        symbol="INFY", quantity=10, avg_price=1500.0, cycle_id="c1"
+    )
+    await repo.save_holdings_snapshot(
+        symbol="TCS", quantity=7, avg_price=3500.0, cycle_id="c2"
     )
     results = await repo.get_latest_holdings()
-    assert len(results) >= 2
+    assert [(r.symbol, r.quantity, r.cycle_id) for r in results] == [("TCS", 7, "c2")]
+
+    results = await repo.get_latest_holdings(cycle_id="c1")
+    assert sorted(r.symbol for r in results) == ["INFY", "TCS"]
 
 
 @pytest.mark.asyncio

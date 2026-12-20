@@ -10,6 +10,7 @@ from portfolio_automation.broker.models import Balance, Holding
 from portfolio_automation.execution.buy_manager import BuyManager
 from portfolio_automation.execution.order_watcher import OrderWatcher
 from portfolio_automation.execution.sell_manager import SellManager
+from portfolio_automation.persistence.models import CashBalanceRecord, HoldingSnapshot
 from portfolio_automation.persistence.repository import Repository
 from portfolio_automation.rules.engine import RuleEngine
 from portfolio_automation.rules.models import RulesConfig
@@ -152,19 +153,30 @@ async def save_cycle_snapshot(
     ctx: CycleContext,
     prices: dict[str, float],
 ) -> None:
+    holdings = []
     for holding in ctx.holdings:
         current_price = prices.get(holding.symbol, holding.current_price)
-        await repository.save_holdings_snapshot(
-            symbol=holding.symbol,
-            quantity=holding.quantity,
-            avg_price=holding.avg_price,
-            current_price=current_price,
-            cycle_id=ctx.cycle_id,
+        holdings.append(
+            HoldingSnapshot(
+                symbol=holding.symbol,
+                quantity=holding.quantity,
+                avg_price=holding.avg_price,
+                current_price=current_price,
+                value=(
+                    current_price * holding.quantity
+                    if current_price is not None
+                    else None
+                ),
+            )
         )
 
-    if ctx.balance is not None:
-        await repository.record_cash_balance(
+    balance = (
+        CashBalanceRecord(
             available_cash=ctx.balance.available_cash,
             used_cash=ctx.balance.used_cash,
             total_cash=ctx.balance.total_cash,
         )
+        if ctx.balance is not None
+        else None
+    )
+    await repository.save_cycle_snapshot(ctx.cycle_id, holdings, balance)

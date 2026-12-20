@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from portfolio_automation.persistence.models import Base, Order
+from portfolio_automation.persistence.models import Base, HoldingSnapshot, Order
 from portfolio_automation.persistence.repository import Repository
 from portfolio_automation.safety.circuit_breaker import KillSwitch
 from portfolio_automation.safety.cooldown import StockCooldownManager
@@ -194,6 +194,35 @@ async def test_daily_investment_limit(repo: Repository) -> None:
     )
     assert not result2.passed, "Buy exceeding daily investment should be blocked"
     assert "Daily investment limit" in result2.reason
+
+
+# ── Allocation Limit ──────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_allocation_limit_uses_latest_holdings_snapshot(
+    session: AsyncSession, repo: Repository
+) -> None:
+    # One snapshot per cycle, one poll interval apart; the position grows to 100.
+    start = datetime(2026, 12, 1, 4, 0)
+    for minute, quantity in enumerate((1, 50, 100)):
+        session.add(
+            HoldingSnapshot(
+                timestamp=start + timedelta(minutes=minute),
+                symbol="INFY",
+                quantity=quantity,
+                avg_price=1_500.0,
+                current_price=1_500.0,
+                cycle_id=f"cycle_{minute}",
+            )
+        )
+    await session.commit()
+
+    limits = DailyLimits(repository=repo, max_allocation_per_stock=0.20)
+    # Held now: 100 x 1,500 = 150,000 (15%); buying 100,000 more makes it 25%.
+    reason = await limits.check_allocation("INFY", 100_000.0, 1_000_000.0)
+    assert reason is not None
+    assert "25.0% > 20.0%" in reason
 
 
 # ── Kill Switch ───────────────────────────────────────────────────────

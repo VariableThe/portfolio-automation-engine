@@ -9,9 +9,11 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
+from portfolio_automation.broker.models import Balance, Holding
 from portfolio_automation.core.config import load_config
 from portfolio_automation.dashboard.app import create_app
 from portfolio_automation.dashboard.websocket import websocket_manager
+from portfolio_automation.execution.cycle import CycleContext, save_cycle_snapshot
 from portfolio_automation.execution.engine import ExecutionEngine
 from portfolio_automation.persistence.database import (
     create_engine,
@@ -131,6 +133,74 @@ async def test_get_apis_from_database(test_app):
         res_sr = await client.get("/api/sell-rules")
         assert res_sr.status_code == 200
         assert "sell_rules" in res_sr.json()
+
+
+@pytest.mark.asyncio
+async def test_holdings_api_returns_latest_cycle_only(test_app):
+    async with test_app.state.session_factory() as session:
+        repo = Repository(session)
+        for symbol, quantity in (("RELIANCE", 10), ("INFY", 5)):
+            await repo.save_holdings_snapshot(
+                symbol=symbol,
+                quantity=quantity,
+                avg_price=2000.0,
+                current_price=2200.0,
+                cycle_id="cycle_1",
+            )
+        await repo.save_holdings_snapshot(
+            symbol="RELIANCE",
+            quantity=12,
+            avg_price=2000.0,
+            current_price=2200.0,
+            cycle_id="cycle_2",
+        )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app), base_url="http://test"
+    ) as client:
+        res = await client.get("/api/holdings")
+        assert res.status_code == 200
+        holdings = res.json()["holdings"]
+        assert [(h["symbol"], h["quantity"]) for h in holdings] == [("RELIANCE", 12)]
+
+
+@pytest.mark.asyncio
+async def test_holdings_api_keeps_empty_completed_cycle_despite_stale_rows(test_app):
+    session_factory = test_app.state.session_factory
+    async with session_factory() as writer:
+        repo = Repository(writer)
+        await save_cycle_snapshot(
+            repo,
+            CycleContext(
+                cycle_id="with-holdings",
+                holdings=[Holding(symbol="FIXTURE", quantity=2, avg_price=10.0)],
+                balance=Balance(available_cash=100.0, total_cash=100.0),
+            ),
+            {"FIXTURE": 12.0},
+        )
+
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app), base_url="http://test"
+        ) as client:
+            before = await client.get("/api/holdings")
+            assert before.status_code == 200
+            assert [row["symbol"] for row in before.json()["holdings"]] == ["FIXTURE"]
+
+            await save_cycle_snapshot(
+                repo,
+                CycleContext(
+                    cycle_id="empty",
+                    balance=Balance(available_cash=110.0, total_cash=110.0),
+                ),
+                {},
+            )
+            # Partial legacy imports cannot override a known complete snapshot.
+            await repo.save_holdings_snapshot(
+                symbol="FIXTURE-STALE", quantity=1, avg_price=10.0, cycle_id="partial"
+            )
+            after = await client.get("/api/holdings")
+            assert after.status_code == 200
+            assert after.json()["holdings"] == []
 
 
 @pytest.mark.asyncio

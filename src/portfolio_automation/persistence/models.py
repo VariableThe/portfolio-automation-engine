@@ -26,6 +26,18 @@ class HoldingSnapshot(Base):
     cycle_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
 
 
+class HoldingsSnapshotCycle(Base):
+    """Marker committed with a complete holdings set, including zero rows."""
+
+    __tablename__ = "holdings_snapshot_cycles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cycle_id: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
+    completed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False), server_default=func.now(), nullable=False
+    )
+
+
 class Order(Base):
     __tablename__ = "orders"
 
